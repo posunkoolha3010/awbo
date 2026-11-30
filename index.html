@@ -112,7 +112,8 @@ body.a4 #editor{max-width:none;width:210mm;min-height:297mm;background:transpare
 #editor p{margin:0 0 6pt}
 #editor p.caption{font-size:10pt;margin:2pt 0 8pt}
 #editor h1{font-weight:bold}#editor h2{font-weight:bold}
-#editor h1{font-size:16pt;margin:12pt 0 8pt}#editor h2{font-size:14pt;margin:12pt 0 6pt}#editor h3{font-size:12pt;margin:10pt 0 6pt}
+/* a heading never gets smaller than the article's text size */
+#editor h1{font-size:max(16pt,var(--bs,12pt));margin:12pt 0 8pt}#editor h2{font-size:max(14pt,var(--bs,12pt));margin:12pt 0 6pt}#editor h3,#editor h4,#editor h5,#editor h6{font-size:max(12pt,var(--bs,12pt));margin:10pt 0 6pt}
 #editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px}#editor tr.pb-spacer td{border:0!important;padding:0!important}
 #editor tr.pb-head{user-select:none}
 #editor th{font-weight:bold;background:#f6f7f6}#editor td:focus-within,#editor th:focus-within{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:-2px}
@@ -347,8 +348,8 @@ body.area #viewer .pdfpage{cursor:crosshair;touch-action:none;user-select:none}
   #printRoot.f-arial { font-family: Arial, "Liberation Sans", Helvetica, sans-serif !important; }
   #printRoot p { margin: 0 0 6pt; orphans: 3; widows: 3; }
   #printRoot p.caption { font-size: 10pt; }
-  #printRoot h1 { font-size: 16pt; font-weight: bold; margin: 12pt 0 8pt; break-after: avoid; }
-  #printRoot h2, #printRoot h3 { font-size: 14pt; font-weight: bold; margin: 12pt 0 6pt; break-after: avoid; }
+  #printRoot h1 { font-size: max(16pt, var(--bs, 12pt)); font-weight: bold; margin: 12pt 0 8pt; break-after: avoid; }
+  #printRoot h2, #printRoot h3 { font-size: max(14pt, var(--bs, 12pt)); font-weight: bold; margin: 12pt 0 6pt; break-after: avoid; }
   #printRoot section.pb { break-before: page; }
   #printRoot table { border-collapse: collapse; } #printRoot td, #printRoot th { border: 1px solid #999; padding: 3px 6px; }
   #printRoot img { max-width: 100%; }
@@ -2629,9 +2630,9 @@ async function buildDocx(opts) {
     styles: {
       default: {
         document: { run: { font: FONT, size: Math.round((state.baseSize || 12) * 2) }, paragraph: { spacing: { after: 120, line: 360 } } },
-        heading1: { run: { ...black, size: 32, bold: true }, paragraph: { spacing: { before: 240, after: 160 } } },
-        heading2: { run: { ...black, size: 28, bold: true }, paragraph: { spacing: { before: 240, after: 120 } } },
-        heading3: { run: { ...black, size: 24, bold: true }, paragraph: { spacing: { before: 200, after: 120 } } },
+        heading1: { run: { ...black, size: Math.max(32, Math.round((state.baseSize || 12) * 2)), bold: true }, paragraph: { spacing: { before: 240, after: 160 } } },
+        heading2: { run: { ...black, size: Math.max(28, Math.round((state.baseSize || 12) * 2)), bold: true }, paragraph: { spacing: { before: 240, after: 120 } } },
+        heading3: { run: { ...black, size: Math.max(24, Math.round((state.baseSize || 12) * 2)), bold: true }, paragraph: { spacing: { before: 200, after: 120 } } },
       }
     },
     numbering: { config: [{ reference: 'num', levels: [0, 1, 2, 3, 4, 5].map(l => ({ level: l, format: D.LevelFormat.DECIMAL, text: `%${l + 1}.`, alignment: D.AlignmentType.START, style: { paragraph: { indent: { left: 720 * (l + 1), hanging: 360 } } } })) }] },
@@ -2765,7 +2766,12 @@ document.addEventListener('selectionchange', () => { const sl = getSelection(); 
 function renderStyleMenu() {
   const fam = state.font === 'Arial' ? 'Arial,"Liberation Sans",sans-serif' : '"Times New Roman","PT Serif",serif';
   const bs = state.baseSize || 12;
-  $('#styleMenu').innerHTML = STYLES.map(st => `<button class="si" data-k="${st.k}" style="font-family:${fam};${st.k === 'p' ? `font-size:${bs}pt` : st.css}">${esc(st.name)}<small>${st.k === 'p' ? bs + ' pt' : st.hint}</small></button>`).join('');
+  const hs = { h1: Math.max(16, bs), h2: Math.max(14, bs) };
+  $('#styleMenu').innerHTML = STYLES.map(st => {
+    const css = st.k === 'p' ? `font-size:${bs}pt` : hs[st.k] ? `font-size:${hs[st.k]}pt;font-weight:bold` : st.css;
+    const hint = st.k === 'p' ? bs + ' pt' : hs[st.k] ? `${hs[st.k]} pt, bold` : st.hint;
+    return `<button class="si" data-k="${st.k}" style="font-family:${fam};${css}">${esc(st.name)}<small>${hint}</small></button>`;
+  }).join('');
   $('#styleMenu').querySelectorAll('.si').forEach(b => { b.addEventListener('mousedown', e => e.preventDefault()); b.onclick = () => { applyStyle(b.dataset.k); $('#styleMenu').classList.remove('show'); }; });
 }
 $('#bStyle').addEventListener('mousedown', e => e.preventDefault());
@@ -3416,6 +3422,7 @@ const q = (lang, x) => lang === 'lt' ? '„' + x + '“' : lang === 'fi' ? '”'
 const nLinks = (L, n) => n + ' ' + plural(n, L, P3(L, ['ссылка', 'ссылки', 'ссылок'], ['посилання', 'посилання', 'посилань'], ['nuoroda', 'nuorodos', 'nuorodų'], ['linkki', 'linkkiä']));
 const nWords = (L, n) => n + ' ' + plural(n, L, P3(L, ['слово', 'слова', 'слов'], ['слово', 'слова', 'слів'], ['žodis', 'žodžiai', 'žodžių'], ['sana', 'sanaa']));
 const PAT = [
+  [/^([\d.]+) pt, bold$/, (L, n) => n + ' ' + P3(L, 'пт, жирный', 'пт, жирний', 'pt, paryškintas', 'pt, lihavoitu')],
   [/^New part “(.*)”$/, (L, t) => P3(L, `Новый раздел «${t}»`, `Новий розділ «${t}»`, `Naujas skyrius „${t}“`, `Uusi osa ”${t}”`)],
   [/^⚠ The saved article could not be restored \((.*)\)\. A copy was kept; open your \.docx\.$/, (L, e) => P3(L, `⚠ Не удалось восстановить сохранённую статью (${e}). Копия сохранена; откройте ваш .docx.`, `⚠ Не вдалося відновити збережену статтю (${e}). Копію збережено; відкрийте ваш .docx.`, `⚠ Nepavyko atkurti išsaugoto straipsnio (${e}). Kopija išsaugota; atidarykite savo .docx.`, `⚠ Tallennettua artikkelia ei voitu palauttaa (${e}). Kopio säilytettiin; avaa .docx-tiedostosi.`)],
   [/^⚠ Error: (.*)$/, (L, e) => P3(L, '⚠ Ошибка: ', '⚠ Помилка: ', '⚠ Klaida: ', '⚠ Virhe: ') + e],
@@ -3540,19 +3547,24 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
- { d: '2026-11-27', en: ['Long tables are split between A4 pages row by row, with the header row repeated on each page',
+ { d: '2026-11-27', en: ['Headings grow with the text size when the text gets bigger than them (larger headings keep their size)',
+   'Long tables are split between A4 pages row by row, with the header row repeated on each page',
    'Splitting into parts: when opening a document, choose to split only at main numbered sections (2, 3, 4…), at main headings, at levels 1–2, at every heading or not at all; ✂ splits the current part at the cursor and ⤓ merges a part with the next one',
    'Save as… now offers a clean copy (only the text, without notes and comments) and your notes only, each as a separate Word file (your main file is not touched)'],
-   ru: ['Длинные таблицы делятся между листами A4 по строкам, строка-заголовок повторяется на каждом листе',
+   ru: ['Заголовки растут вместе с размером текста, если текст становится крупнее них (более крупные заголовки остаются своего размера)',
+   'Длинные таблицы делятся между листами A4 по строкам, строка-заголовок повторяется на каждом листе',
    'Деление на разделы: при открытии можно делить только по главным пронумерованным разделам (2, 3, 4…), по главным заголовкам, по уровням 1–2, по всем заголовкам или не делить; ✂ делит текущий раздел по курсору, ⤓ склеивает раздел со следующим',
    'В «Сохранить как…» появились чистая копия (только текст, без заметок и комментариев) и только заметки — каждая отдельным Word-файлом (основной файл не меняется)'],
-   uk: ['Довгі таблиці діляться між аркушами A4 по рядках, рядок-заголовок повторюється на кожному аркуші',
+   uk: ['Заголовки ростуть разом із розміром тексту, якщо текст стає більшим за них (більші заголовки зберігають свій розмір)',
+   'Довгі таблиці діляться між аркушами A4 по рядках, рядок-заголовок повторюється на кожному аркуші',
    'Поділ на розділи: під час відкриття можна ділити лише за головними пронумерованими розділами (2, 3, 4…), за головними заголовками, за рівнями 1–2, за всіма заголовками або не ділити; ✂ ділить поточний розділ за курсором, ⤓ склеює розділ із наступним',
    'У «Зберегти як…» з’явилися чиста копія (лише текст, без нотаток і коментарів) і лише нотатки — кожна окремим Word-файлом (основний файл не змінюється)'],
-   lt: ['Ilgos lentelės dalijamos tarp A4 lapų pagal eilutes, antraštės eilutė kartojama kiekviename lape',
+   lt: ['Antraštės didėja kartu su teksto dydžiu, kai tekstas tampa didesnis už jas (didesnės antraštės išlaiko savo dydį)',
+   'Ilgos lentelės dalijamos tarp A4 lapų pagal eilutes, antraštės eilutė kartojama kiekviename lape',
    'Dalijimas į skyrius: atidarant galima dalyti tik pagal pagrindinius numeruotus skyrius (2, 3, 4…), pagrindines antraštes, 1–2 lygius, visas antraštes arba nedalyti; ✂ padalija skyrių ties žymekliu, ⤓ sujungia skyrių su kitu',
    '„Išsaugoti kaip…“ dabar siūlo švarią kopiją (tik tekstas, be pastabų ir komentarų) ir tik pastabas — kiekvieną atskiru Word failu (pagrindinis failas nekeičiamas)'],
-   fi: ['Pitkät taulukot jaetaan A4-sivuille riveittäin, ja otsikkorivi toistetaan jokaisella sivulla',
+   fi: ['Otsikot kasvavat tekstin koon mukana, kun teksti kasvaa niitä suuremmaksi (suuremmat otsikot säilyttävät kokonsa)',
+   'Pitkät taulukot jaetaan A4-sivuille riveittäin, ja otsikkorivi toistetaan jokaisella sivulla',
    'Osiin jakaminen: avattaessa voi jakaa vain numeroitujen pääosien (2, 3, 4…), pääotsikoiden, tasojen 1–2 tai kaikkien otsikoiden kohdalta tai olla jakamatta; ✂ jakaa nykyisen osan kohdistimen kohdalta ja ⤓ yhdistää osan seuraavaan',
    'Tallenna nimellä… tarjoaa nyt puhtaan kopion (vain teksti, ilman muistiinpanoja ja kommentteja) ja vain muistiinpanot, kumpikin erillisenä Word-tiedostona (päätiedosto ei muutu)'] },
  { d: '2026-11-25', en: ['Linking a folder now finds PDFs whose names differ only in case, spaces or punctuation and moves the links to them; a PDF that is not found can be matched by hand to any PDF of the folder',
