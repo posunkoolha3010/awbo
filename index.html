@@ -113,7 +113,9 @@ body.a4 #editor{max-width:none;width:210mm;min-height:297mm;background:transpare
 #editor p.caption{font-size:10pt;margin:2pt 0 8pt}
 #editor h1{font-weight:bold}#editor h2{font-weight:bold}
 #editor h1{font-size:16pt;margin:12pt 0 8pt}#editor h2{font-size:14pt;margin:12pt 0 6pt}#editor h3{font-size:12pt;margin:10pt 0 6pt}
-#editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px}#editor th{font-weight:bold;background:#f6f7f6}#editor td:focus-within,#editor th:focus-within{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:-2px}
+#editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px}#editor tr.pb-spacer td{border:0!important;padding:0!important}
+#editor tr.pb-head{user-select:none}
+#editor th{font-weight:bold;background:#f6f7f6}#editor td:focus-within,#editor th:focus-within{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:-2px}
 #tblMenu{position:fixed;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:6px;display:none;flex-direction:column;min-width:210px}
 #tblMenu.show{display:flex}#tblMenu button{text-align:left;border:0;background:none;padding:6px 10px;border-radius:6px;cursor:pointer;font:inherit;font-size:13px}#tblMenu button:hover{background:#f2f4f2}#tblMenu .sepl{border-top:1px solid var(--line);margin:4px 0}#tblMenu .danger{color:#b3261e}
 #editor img{max-width:100%}
@@ -1838,6 +1840,7 @@ function cellIndex(td) { let i = 0; for (const c of td.parentElement.children) {
 function cellAt(tr, idx) { let i = 0; for (const c of tr.children) { const w = +c.getAttribute('colspan') || 1; if (idx < i + w) return c; i += w; } return null; }
 function newCell(tag = 'td') { const c = document.createElement(tag); c.innerHTML = '<br>'; return c; }
 function tableOp(op, td, opts = {}) {
+  td.closest('table').querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());   // page-layout helpers; redrawn after
   const before = editor.innerHTML;
   const tr = td.parentElement, table = td.closest('table'), rows = [...table.querySelectorAll('tr')], col = cellIndex(td);
   const width = Math.max(...rows.map(r => [...r.children].reduce((a, c) => a + (+c.getAttribute('colspan') || 1), 0)));
@@ -1899,7 +1902,7 @@ editor.addEventListener('keydown', e => {
   if (e.key !== 'Tab' || e.ctrlKey || e.altKey) return;
   const td = caretCell(); if (!td) return;
   e.preventDefault();
-  const cells = [...td.closest('table').querySelectorAll('td,th')], i = cells.indexOf(td);
+  const cells = [...td.closest('table').querySelectorAll('td,th')].filter(c => !c.closest('tr.pb-spacer, tr.pb-head')), i = cells.indexOf(td);
   if (e.shiftKey) { if (i > 0) { const c = cells[i - 1]; const r = document.createRange(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } return; }
   if (i < cells.length - 1) { const c = cells[i + 1]; const r = document.createRange(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
   else tableOp('rowBelow', td, { firstCell: true });
@@ -2785,6 +2788,7 @@ renderStyleMenu();
 const partById = id => state.parts.find(p => p.id === id);
 function cleanHtml(root) {
   const c = root.cloneNode(true);
+  c.querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());
   c.querySelectorAll('[data-pb]').forEach(e => { e.removeAttribute('data-pb'); e.style.removeProperty('margin-top'); if (!e.getAttribute('style')) e.removeAttribute('style'); });
   c.querySelectorAll('mark.cite.active,mark.cite.flash,mark.note.open').forEach(m => m.classList.remove('active', 'flash', 'open'));
   return c.innerHTML;
@@ -3000,6 +3004,8 @@ $('#bA4').onclick = () => setA4(!document.body.classList.contains('a4'));
 function layoutBlocks() {
   const out = [], BLK = /^(UL|OL|BLOCKQUOTE|DIV|P|LI|H[1-6]|TABLE|FIGURE)$/;
   const walk = (el, depth) => {
+    // a table is split between pages row by row
+    if (el.tagName === 'TABLE') { el.querySelectorAll(':scope > tbody > tr, :scope > thead > tr, :scope > tfoot > tr, :scope > tr').forEach(tr => out.push(tr)); return; }
     const blockKids = [...el.children].filter(c => BLK.test(c.tagName));
     // containers (lists, quotes, a paragraph or item wrapping a list) are split into their parts
     if (depth < 6 && blockKids.length && (/^(UL|OL|BLOCKQUOTE|DIV)$/.test(el.tagName) || blockKids.some(c => /^(UL|OL)$/.test(c.tagName))))
@@ -3038,6 +3044,7 @@ function layoutPages() {
   if (anchor !== null && sc) { const now = caretScreenTop(); if (now !== null && Math.abs(now - anchor) > 1) sc.scrollTop += now - anchor; }
 }
 function layoutPagesInner() {
+  editor.querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());
   editor.querySelectorAll('[data-pb]').forEach(e => { e.removeAttribute('data-pb'); e.style.removeProperty('margin-top'); if (!e.getAttribute('style')) e.removeAttribute('style'); });
   const sheets = $('#sheets'), pw = $('#pageWrap');
   if (!a4On()) { sheets.innerHTML = ''; editor.style.removeProperty('min-height'); pw.style.removeProperty('zoom'); renderNotes(); return; }
@@ -3053,6 +3060,22 @@ function layoutPagesInner() {
     const inGap = top > contentBottom - 1;
     if ((bot > contentBottom + 0.5 || inGap) && r.height <= usable) {
       const target = (inGap ? page + 1 : page + 1) * STRIDE + MT;
+      if (el.tagName === 'TR') {
+        // table rows: an empty spacer row pushes the row to the next page; the header row is repeated there, as in Word
+        const table = el.closest('table'), first = table.querySelector('tr');
+        const cols = Math.max(1, ...[...table.querySelectorAll('tr')].map(t => [...t.children].reduce((a, c) => a + (+c.getAttribute('colspan') || 1), 0)));
+        if (el === first || el.previousElementSibling === null && el.parentElement.previousElementSibling === null) continue;
+        const sp = document.createElement('tr'); sp.className = 'pb-spacer'; sp.contentEditable = 'false';
+        sp.innerHTML = `<td colspan="${cols}" style="height:${Math.max(0, target - top)}px;padding:0;border:0;border-left:0;border-right:0;background:transparent"></td>`;
+        el.before(sp);
+        const t2 = offTop(el);
+        if (Math.abs(t2 - target) > 0.5) sp.firstChild.style.height = Math.max(0, target - top + (target - t2)) + 'px';
+        if (first && first.querySelector('th') && !first.querySelector('td')) {
+          const hd = first.cloneNode(true); hd.className = 'pb-head'; hd.contentEditable = 'false'; hd.removeAttribute('data-pb');
+          el.before(hd);
+        }
+        continue;
+      }
       const m0 = parseFloat(getComputedStyle(el).marginTop) || 0;
       el.dataset.pb = '1'; el.style.marginTop = (m0 + target - top) + 'px';
       const t2 = offTop(el);          // margins may collapse: correct once
@@ -3517,15 +3540,20 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
- { d: '2026-11-27', en: ['Splitting into parts: when opening a document, choose to split only at main numbered sections (2, 3, 4…), at main headings, at levels 1–2, at every heading or not at all; ✂ splits the current part at the cursor and ⤓ merges a part with the next one',
+ { d: '2026-11-27', en: ['Long tables are split between A4 pages row by row, with the header row repeated on each page',
+   'Splitting into parts: when opening a document, choose to split only at main numbered sections (2, 3, 4…), at main headings, at levels 1–2, at every heading or not at all; ✂ splits the current part at the cursor and ⤓ merges a part with the next one',
    'Save as… now offers a clean copy (only the text, without notes and comments) and your notes only, each as a separate Word file (your main file is not touched)'],
-   ru: ['Деление на разделы: при открытии можно делить только по главным пронумерованным разделам (2, 3, 4…), по главным заголовкам, по уровням 1–2, по всем заголовкам или не делить; ✂ делит текущий раздел по курсору, ⤓ склеивает раздел со следующим',
+   ru: ['Длинные таблицы делятся между листами A4 по строкам, строка-заголовок повторяется на каждом листе',
+   'Деление на разделы: при открытии можно делить только по главным пронумерованным разделам (2, 3, 4…), по главным заголовкам, по уровням 1–2, по всем заголовкам или не делить; ✂ делит текущий раздел по курсору, ⤓ склеивает раздел со следующим',
    'В «Сохранить как…» появились чистая копия (только текст, без заметок и комментариев) и только заметки — каждая отдельным Word-файлом (основной файл не меняется)'],
-   uk: ['Поділ на розділи: під час відкриття можна ділити лише за головними пронумерованими розділами (2, 3, 4…), за головними заголовками, за рівнями 1–2, за всіма заголовками або не ділити; ✂ ділить поточний розділ за курсором, ⤓ склеює розділ із наступним',
+   uk: ['Довгі таблиці діляться між аркушами A4 по рядках, рядок-заголовок повторюється на кожному аркуші',
+   'Поділ на розділи: під час відкриття можна ділити лише за головними пронумерованими розділами (2, 3, 4…), за головними заголовками, за рівнями 1–2, за всіма заголовками або не ділити; ✂ ділить поточний розділ за курсором, ⤓ склеює розділ із наступним',
    'У «Зберегти як…» з’явилися чиста копія (лише текст, без нотаток і коментарів) і лише нотатки — кожна окремим Word-файлом (основний файл не змінюється)'],
-   lt: ['Dalijimas į skyrius: atidarant galima dalyti tik pagal pagrindinius numeruotus skyrius (2, 3, 4…), pagrindines antraštes, 1–2 lygius, visas antraštes arba nedalyti; ✂ padalija skyrių ties žymekliu, ⤓ sujungia skyrių su kitu',
+   lt: ['Ilgos lentelės dalijamos tarp A4 lapų pagal eilutes, antraštės eilutė kartojama kiekviename lape',
+   'Dalijimas į skyrius: atidarant galima dalyti tik pagal pagrindinius numeruotus skyrius (2, 3, 4…), pagrindines antraštes, 1–2 lygius, visas antraštes arba nedalyti; ✂ padalija skyrių ties žymekliu, ⤓ sujungia skyrių su kitu',
    '„Išsaugoti kaip…“ dabar siūlo švarią kopiją (tik tekstas, be pastabų ir komentarų) ir tik pastabas — kiekvieną atskiru Word failu (pagrindinis failas nekeičiamas)'],
-   fi: ['Osiin jakaminen: avattaessa voi jakaa vain numeroitujen pääosien (2, 3, 4…), pääotsikoiden, tasojen 1–2 tai kaikkien otsikoiden kohdalta tai olla jakamatta; ✂ jakaa nykyisen osan kohdistimen kohdalta ja ⤓ yhdistää osan seuraavaan',
+   fi: ['Pitkät taulukot jaetaan A4-sivuille riveittäin, ja otsikkorivi toistetaan jokaisella sivulla',
+   'Osiin jakaminen: avattaessa voi jakaa vain numeroitujen pääosien (2, 3, 4…), pääotsikoiden, tasojen 1–2 tai kaikkien otsikoiden kohdalta tai olla jakamatta; ✂ jakaa nykyisen osan kohdistimen kohdalta ja ⤓ yhdistää osan seuraavaan',
    'Tallenna nimellä… tarjoaa nyt puhtaan kopion (vain teksti, ilman muistiinpanoja ja kommentteja) ja vain muistiinpanot, kumpikin erillisenä Word-tiedostona (päätiedosto ei muutu)'] },
  { d: '2026-11-25', en: ['Linking a folder now finds PDFs whose names differ only in case, spaces or punctuation and moves the links to them; a PDF that is not found can be matched by hand to any PDF of the folder',
    'Tables: ▦ button inserts a table (rows, columns, header row); inside a table it adds or deletes rows and columns. Tab moves to the next cell; Ctrl+Z undoes. Tables are kept in Word and PDF',
