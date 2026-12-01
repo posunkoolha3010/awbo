@@ -114,7 +114,8 @@ body.a4 #editor{max-width:none;width:210mm;min-height:297mm;background:transpare
 #editor h1{font-weight:bold}#editor h2{font-weight:bold}
 /* a heading never gets smaller than the article's text size */
 #editor h1{font-size:max(16pt,var(--bs,12pt));margin:12pt 0 8pt}#editor h2{font-size:max(14pt,var(--bs,12pt));margin:12pt 0 6pt}#editor h3,#editor h4,#editor h5,#editor h6{font-size:max(12pt,var(--bs,12pt));margin:10pt 0 6pt}
-#editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px}#editor span.pb-gap{display:block;pointer-events:none;user-select:none}
+#editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px;overflow-wrap:break-word}
+#editor table.fitw,#editor table.pb-fixed{table-layout:fixed}#editor table.fitw td,#editor table.fitw th{overflow-wrap:anywhere}#editor span.pb-gap{display:block;pointer-events:none;user-select:none}
 #editor tr.pb-spacer td{border:0!important;padding:0!important}
 #editor tr.pb-head{user-select:none}
 #editor th{font-weight:bold;background:#f6f7f6}#editor td:focus-within,#editor th:focus-within{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:-2px}
@@ -1554,7 +1555,8 @@ function hideInfo() { $('#info').classList.remove('show'); }
 
 /* undo / redo for removed links (the browser's own undo does not see them) */
 const linkUndo = [], linkRedo = [];
-const normHtml = h => String(h).replace(/ (class|style|title)="[^"]*"/g, '');
+// compare texts without the page-layout helpers and highlight states
+const normHtml = h => { const d = document.createElement('div'); d.innerHTML = String(h); return cleanHtml(d).replace(/ (class|style|title|contenteditable)="[^"]*"/g, ''); };
 function pushLinkUndo(before, links) {
   linkUndo.push({ part: state.currentPart, before, after: editor.innerHTML, links });
   if (linkUndo.length > 30) linkUndo.shift();
@@ -2820,6 +2822,8 @@ const partById = id => state.parts.find(p => p.id === id);
 function cleanHtml(root) {
   const c = root.cloneNode(true);
   removeLineGaps(c);
+  c.querySelectorAll('colgroup.pb-cols').forEach(x => x.remove());
+  c.querySelectorAll('table.fitw, table.pb-fixed').forEach(t => { t.classList.remove('fitw', 'pb-fixed'); if (!t.getAttribute('class')) t.removeAttribute('class'); });
   c.querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());
   c.querySelectorAll('[data-pb]').forEach(e => { e.removeAttribute('data-pb'); e.style.removeProperty('margin-top'); if (!e.getAttribute('style')) e.removeAttribute('style'); });
   c.querySelectorAll('mark.cite.active,mark.cite.flash,mark.note.open').forEach(m => m.classList.remove('active', 'flash', 'open'));
@@ -3109,6 +3113,19 @@ function splitBlockLines(el, contentBottom, target, scale, edTop) {
 function layoutPagesInner() {
   const hadGaps = removeLineGaps(editor);
   editor.querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());
+  // a table wider than the page (long words, links) gets fixed column widths so it fits
+  editor.querySelectorAll('colgroup.pb-cols').forEach(c => c.remove());
+  editor.querySelectorAll('table').forEach(t => { t.classList.remove('fitw', 'pb-fixed'); if (!t.getAttribute('class')) t.removeAttribute('class'); });
+  editor.querySelectorAll('table').forEach(t => { if (t.offsetWidth > editor.clientWidth - (parseFloat(getComputedStyle(editor).paddingLeft) || 0) - (parseFloat(getComputedStyle(editor).paddingRight) || 0) + 1) t.classList.add('fitw'); });
+  // freeze the column widths the browser chose, so splitting a row between pages does not reflow the table
+  editor.querySelectorAll('table:not(.fitw)').forEach(t => {
+    const rows = [...t.querySelectorAll('tr')];
+    const row = rows.filter(r => ![...r.children].some(c => (+c.getAttribute('colspan') || 1) > 1)).sort((a, b) => b.children.length - a.children.length)[0];
+    if (!row || !row.children.length) return;
+    const cg = document.createElement('colgroup'); cg.className = 'pb-cols';
+    for (const c of row.children) { const col = document.createElement('col'); col.style.width = c.getBoundingClientRect().width / ((editor.getBoundingClientRect().width / editor.offsetWidth) || 1) + 'px'; cg.appendChild(col); }
+    t.insertBefore(cg, t.firstChild); t.classList.add('pb-fixed');
+  });
   editor.querySelectorAll('[data-pb]').forEach(e => { e.removeAttribute('data-pb'); e.style.removeProperty('margin-top'); if (!e.getAttribute('style')) e.removeAttribute('style'); });
   const sheets = $('#sheets'), pw = $('#pageWrap');
   if (!a4On()) { sheets.innerHTML = ''; editor.style.removeProperty('min-height'); pw.style.removeProperty('zoom'); renderNotes(); return; }
@@ -3138,6 +3155,20 @@ function layoutPagesInner() {
         }
         if (did) { gapsAdded = true; continue; }
       }
+    }
+    if (!inGap && bot > contentBottom + 0.5 && el.tagName === 'TR' && r.height > usable * 0.3) {
+      // a tall row is split between pages: the text of every cell continues on the next page
+      const edR = editor.getBoundingClientRect(), scale = (edR.height / editor.offsetHeight) || 1;
+      let pg = page, guard = 0, did = false;
+      while (guard++ < 20) {
+        const cb = pg * STRIDE + PH - MB, tg = (pg + 1) * STRIDE + MT;
+        if (offTop(el) + el.offsetHeight <= cb + 0.5) break;
+        let any = false;
+        for (const cell of el.children) { const e2 = editor.getBoundingClientRect(); if (splitBlockLines(cell, cb, tg, scale, e2.top)) any = true; }
+        if (!any) break;
+        did = true; pg++;
+      }
+      if (did) continue;
     }
     if ((bot > contentBottom + 0.5 || inGap) && r.height <= usable) {
       const target = (inGap ? page + 1 : page + 1) * STRIDE + MT;
@@ -3624,15 +3655,20 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
- { d: '2026-12-01', en: ['Long paragraphs and list items are split between A4 pages line by line, as in Word, instead of jumping to the next page whole and leaving empty space',
+ { d: '2026-12-01', en: ['Tables: a tall row is split between A4 pages (the text of each cell continues on the next page); a table wider than the page is fitted to its width',
+   'Long paragraphs and list items are split between A4 pages line by line, as in Word, instead of jumping to the next page whole and leaving empty space',
    'Change PDF button in the link panel: point a citation to another PDF (for example, if the wrong PDF was chosen); links moved by mistake can be moved back all at once'],
-   ru: ['Длинные абзацы и пункты списков делятся между листами A4 по строкам, как в Word, а не переносятся целиком, оставляя пустоту',
+   ru: ['Таблицы: высокая строка делится между листами A4 (текст каждой ячейки продолжается на следующем листе); таблица шире листа ужимается по его ширине',
+   'Длинные абзацы и пункты списков делятся между листами A4 по строкам, как в Word, а не переносятся целиком, оставляя пустоту',
    'Кнопка «Сменить PDF» в панели ссылки: цитату можно перенести на другой PDF (например, если выбрали не тот файл); ссылки, перенесённые по ошибке, возвращаются все сразу'],
-   uk: ['Довгі абзаци й пункти списків діляться між аркушами A4 по рядках, як у Word, а не переносяться цілком, залишаючи порожнечу',
+   uk: ['Таблиці: високий рядок ділиться між аркушами A4 (текст кожної клітинки продовжується на наступному аркуші); таблиця, ширша за аркуш, стискається до його ширини',
+   'Довгі абзаци й пункти списків діляться між аркушами A4 по рядках, як у Word, а не переносяться цілком, залишаючи порожнечу',
    'Кнопка «Змінити PDF» у панелі посилання: цитату можна перенести на інший PDF (наприклад, якщо вибрали не той файл); посилання, перенесені помилково, повертаються всі одразу'],
-   lt: ['Ilgos pastraipos ir sąrašų punktai dalijami tarp A4 lapų pagal eilutes, kaip Word, o ne perkeliami visi, paliekant tuščią vietą',
+   lt: ['Lentelės: aukšta eilutė dalijama tarp A4 lapų (kiekvieno langelio tekstas tęsiasi kitame lape); už lapą platesnė lentelė suspaudžiama iki jo pločio',
+   'Ilgos pastraipos ir sąrašų punktai dalijami tarp A4 lapų pagal eilutes, kaip Word, o ne perkeliami visi, paliekant tuščią vietą',
    'Mygtukas „Keisti PDF“ nuorodos skydelyje: citatą galima perkelti į kitą PDF (pvz., jei pasirinktas ne tas failas); per klaidą perkeltos nuorodos grąžinamos visos iš karto'],
-   fi: ['Pitkät kappaleet ja luettelokohdat jaetaan A4-sivuille riveittäin kuten Wordissa sen sijaan, että ne siirtyisivät kokonaan ja jättäisivät tyhjää tilaa',
+   fi: ['Taulukot: korkea rivi jaetaan A4-sivuille (jokaisen solun teksti jatkuu seuraavalla sivulla); sivua leveämpi taulukko sovitetaan sen leveyteen',
+   'Pitkät kappaleet ja luettelokohdat jaetaan A4-sivuille riveittäin kuten Wordissa sen sijaan, että ne siirtyisivät kokonaan ja jättäisivät tyhjää tilaa',
    'Vaihda PDF -painike linkkipaneelissa: lainauksen voi siirtää toiseen PDF:ään (esim. jos valittiin väärä tiedosto); vahingossa siirretyt linkit palautetaan kerralla'] },
  { d: '2026-11-30', en: ['In a narrow window on a computer (e.g. next to a translator) the article stays editable; reading mode starts by itself only on phones and tablets', 'Headings grow with the text size when the text gets bigger than them (larger headings keep their size)', 'Long tables are split between A4 pages row by row, with the header row repeated on each page'],
    ru: ['В узком окне на компьютере (например, рядом с переводчиком) статью можно редактировать; режим чтения включается сам только на телефонах и планшетах', 'Заголовки растут вместе с размером текста, если текст становится крупнее них (более крупные заголовки остаются своего размера)', 'Длинные таблицы делятся между листами A4 по строкам, строка-заголовок повторяется на каждом листе'],
