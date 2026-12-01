@@ -114,7 +114,8 @@ body.a4 #editor{max-width:none;width:210mm;min-height:297mm;background:transpare
 #editor h1{font-weight:bold}#editor h2{font-weight:bold}
 /* a heading never gets smaller than the article's text size */
 #editor h1{font-size:max(16pt,var(--bs,12pt));margin:12pt 0 8pt}#editor h2{font-size:max(14pt,var(--bs,12pt));margin:12pt 0 6pt}#editor h3,#editor h4,#editor h5,#editor h6{font-size:max(12pt,var(--bs,12pt));margin:10pt 0 6pt}
-#editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px}#editor tr.pb-spacer td{border:0!important;padding:0!important}
+#editor table{border-collapse:collapse;margin:6pt 0;width:100%}#editor td,#editor th{border:1px solid #999;padding:3px 6px;vertical-align:top;min-width:30px}#editor span.pb-gap{display:block;pointer-events:none;user-select:none}
+#editor tr.pb-spacer td{border:0!important;padding:0!important}
 #editor tr.pb-head{user-select:none}
 #editor th{font-weight:bold;background:#f6f7f6}#editor td:focus-within,#editor th:focus-within{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:-2px}
 #tblMenu{position:fixed;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:6px;display:none;flex-direction:column;min-width:210px}
@@ -2818,6 +2819,7 @@ renderStyleMenu();
 const partById = id => state.parts.find(p => p.id === id);
 function cleanHtml(root) {
   const c = root.cloneNode(true);
+  removeLineGaps(c);
   c.querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());
   c.querySelectorAll('[data-pb]').forEach(e => { e.removeAttribute('data-pb'); e.style.removeProperty('margin-top'); if (!e.getAttribute('style')) e.removeAttribute('style'); });
   c.querySelectorAll('mark.cite.active,mark.cite.flash,mark.note.open').forEach(m => m.classList.remove('active', 'flash', 'open'));
@@ -3070,10 +3072,42 @@ function caretScreenTop() {
 }
 function layoutPages() {
   const sc = $('#edScroll'), anchor = caretScreenTop();
-  layoutPagesInner();
+  layoutPagesInner();   // (the selection survives: splitting and re-joining text nodes keeps live ranges in place)
   if (anchor !== null && sc) { const now = caretScreenTop(); if (now !== null && Math.abs(now - anchor) > 1) sc.scrollTop += now - anchor; }
 }
+// a long paragraph is split between pages line by line: an empty block (no text) is put where the page ends
+function removeLineGaps(root) {
+  const ps = new Set();
+  root.querySelectorAll('span.pb-gap').forEach(g => { ps.add(g.parentNode); g.remove(); });
+  ps.forEach(p => p && p.normalize());
+  return ps.size > 0;
+}
+function splitBlockLines(el, contentBottom, target, scale, edTop) {
+  // text positions inside the block
+  const nodes = []; let total = 0;
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) { const n = w.currentNode; if (!n.nodeValue.length) continue; nodes.push([n, total]); total += n.nodeValue.length; }
+  if (total < 2) return false;
+  const at = k => { let lo = 0, hi = nodes.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (nodes[m][1] <= k) lo = m; else hi = m - 1; } return [nodes[lo][0], k - nodes[lo][1]]; };
+  const rc = k => { const [n, o] = at(k); const r = document.createRange(); r.setStart(n, o); r.setEnd(n, Math.min(o + 1, n.nodeValue.length)); const b = r.getClientRects()[0] || r.getBoundingClientRect(); return { top: (b.top - edTop) / scale, bottom: (b.bottom - edTop) / scale }; };
+  // first character whose line goes past the end of the page
+  let lo = 0, hi = total - 1;
+  if (rc(hi).bottom <= contentBottom + 0.5) return false;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (rc(m).bottom > contentBottom + 0.5) hi = m; else lo = m + 1; }
+  const lineTop = rc(lo).top;
+  // go back to the start of that line
+  let a = 0, b = lo;
+  while (a < b) { const m = (a + b) >> 1; if (rc(m).top >= lineTop - 1) b = m; else a = m + 1; }
+  if (a <= 0) return false;                       // the first line itself does not fit: move the whole block
+  const [n, o] = at(a);
+  const tail = o > 0 ? n.splitText(o) : n;
+  const g = document.createElement('span'); g.className = 'pb-gap'; g.contentEditable = 'false';
+  g.style.cssText = `display:block;height:${Math.max(0, target - lineTop)}px`;
+  tail.parentNode.insertBefore(g, tail);
+  return true;
+}
 function layoutPagesInner() {
+  const hadGaps = removeLineGaps(editor);
   editor.querySelectorAll('tr.pb-spacer, tr.pb-head').forEach(x => x.remove());
   editor.querySelectorAll('[data-pb]').forEach(e => { e.removeAttribute('data-pb'); e.style.removeProperty('margin-top'); if (!e.getAttribute('style')) e.removeAttribute('style'); });
   const sheets = $('#sheets'), pw = $('#pageWrap');
@@ -3083,11 +3117,28 @@ function layoutPagesInner() {
   const MT = mg().t * MM, MB = mg().b * MM;
   const usable = PH - MT - MB;
   const offTop = el => { let t = 0, x = el; while (x && x !== editor) { t += x.offsetTop; x = x.offsetParent; } return t; };
+  let gapsAdded = false;
   for (const el of layoutBlocks()) {
     const top = offTop(el), bot = top + el.offsetHeight, r = { height: el.offsetHeight };
     const page = Math.max(0, Math.floor(top / STRIDE));
     const contentBottom = page * STRIDE + PH - MB;
     const inGap = top > contentBottom - 1;
+    // a text block with several lines that crosses the end of the page: keep the lines that fit, move the rest
+    if (!inGap && bot > contentBottom + 0.5 && /^(P|LI|BLOCKQUOTE|DIV)$/.test(el.tagName) && el.textContent.trim()) {
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 20;
+      if (r.height > lh * 1.6) {
+        const edR = editor.getBoundingClientRect(), scale = (edR.height / editor.offsetHeight) || 1;
+        let pg = page, guard = 0, did = false;
+        while (guard++ < 20) {
+          const cb = pg * STRIDE + PH - MB, tg = (pg + 1) * STRIDE + MT;
+          if (offTop(el) + el.offsetHeight <= cb + 0.5) break;
+          const e2 = editor.getBoundingClientRect();
+          if (!splitBlockLines(el, cb, tg, scale, e2.top)) break;
+          did = true; pg++;
+        }
+        if (did) { gapsAdded = true; continue; }
+      }
+    }
     if ((bot > contentBottom + 0.5 || inGap) && r.height <= usable) {
       const target = (inGap ? page + 1 : page + 1) * STRIDE + MT;
       if (el.tagName === 'TR') {
@@ -3573,11 +3624,16 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
- { d: '2026-12-01', en: ['Change PDF button in the link panel: point a citation to another PDF (for example, if the wrong PDF was chosen); links moved by mistake can be moved back all at once'],
-   ru: ['Кнопка «Сменить PDF» в панели ссылки: цитату можно перенести на другой PDF (например, если выбрали не тот файл); ссылки, перенесённые по ошибке, возвращаются все сразу'],
-   uk: ['Кнопка «Змінити PDF» у панелі посилання: цитату можна перенести на інший PDF (наприклад, якщо вибрали не той файл); посилання, перенесені помилково, повертаються всі одразу'],
-   lt: ['Mygtukas „Keisti PDF“ nuorodos skydelyje: citatą galima perkelti į kitą PDF (pvz., jei pasirinktas ne tas failas); per klaidą perkeltos nuorodos grąžinamos visos iš karto'],
-   fi: ['Vaihda PDF -painike linkkipaneelissa: lainauksen voi siirtää toiseen PDF:ään (esim. jos valittiin väärä tiedosto); vahingossa siirretyt linkit palautetaan kerralla'] },
+ { d: '2026-12-01', en: ['Long paragraphs and list items are split between A4 pages line by line, as in Word, instead of jumping to the next page whole and leaving empty space',
+   'Change PDF button in the link panel: point a citation to another PDF (for example, if the wrong PDF was chosen); links moved by mistake can be moved back all at once'],
+   ru: ['Длинные абзацы и пункты списков делятся между листами A4 по строкам, как в Word, а не переносятся целиком, оставляя пустоту',
+   'Кнопка «Сменить PDF» в панели ссылки: цитату можно перенести на другой PDF (например, если выбрали не тот файл); ссылки, перенесённые по ошибке, возвращаются все сразу'],
+   uk: ['Довгі абзаци й пункти списків діляться між аркушами A4 по рядках, як у Word, а не переносяться цілком, залишаючи порожнечу',
+   'Кнопка «Змінити PDF» у панелі посилання: цитату можна перенести на інший PDF (наприклад, якщо вибрали не той файл); посилання, перенесені помилково, повертаються всі одразу'],
+   lt: ['Ilgos pastraipos ir sąrašų punktai dalijami tarp A4 lapų pagal eilutes, kaip Word, o ne perkeliami visi, paliekant tuščią vietą',
+   'Mygtukas „Keisti PDF“ nuorodos skydelyje: citatą galima perkelti į kitą PDF (pvz., jei pasirinktas ne tas failas); per klaidą perkeltos nuorodos grąžinamos visos iš karto'],
+   fi: ['Pitkät kappaleet ja luettelokohdat jaetaan A4-sivuille riveittäin kuten Wordissa sen sijaan, että ne siirtyisivät kokonaan ja jättäisivät tyhjää tilaa',
+   'Vaihda PDF -painike linkkipaneelissa: lainauksen voi siirtää toiseen PDF:ään (esim. jos valittiin väärä tiedosto); vahingossa siirretyt linkit palautetaan kerralla'] },
  { d: '2026-11-30', en: ['In a narrow window on a computer (e.g. next to a translator) the article stays editable; reading mode starts by itself only on phones and tablets', 'Headings grow with the text size when the text gets bigger than them (larger headings keep their size)', 'Long tables are split between A4 pages row by row, with the header row repeated on each page'],
    ru: ['В узком окне на компьютере (например, рядом с переводчиком) статью можно редактировать; режим чтения включается сам только на телефонах и планшетах', 'Заголовки растут вместе с размером текста, если текст становится крупнее них (более крупные заголовки остаются своего размера)', 'Длинные таблицы делятся между листами A4 по строкам, строка-заголовок повторяется на каждом листе'],
    uk: ['У вузькому вікні на комп’ютері (наприклад, поруч із перекладачем) статтю можна редагувати; режим читання вмикається сам лише на телефонах і планшетах', 'Заголовки ростуть разом із розміром тексту, якщо текст стає більшим за них (більші заголовки зберігають свій розмір)', 'Довгі таблиці діляться між аркушами A4 по рядках, рядок-заголовок повторюється на кожному аркуші'],
