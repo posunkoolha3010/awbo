@@ -2123,6 +2123,8 @@ async function openFile(f) {
     if (!add) {
       state.parts = newParts; state.links = []; state.notes = []; state.trash = [];
       applyDocSettings(read.data);
+      // the margins set in Word win over the ones remembered by AWBO (they may have been changed in Word)
+      if (read.pageMargins) { state.margins = read.pageMargins; applyMargins(); }
       state.title = (read.data && read.data.title) || base; $('#title').value = state.title;
     } else {
       const cur = partById(state.currentPart);
@@ -2344,8 +2346,18 @@ async function readDocxWithComments(buf) {
     const mm = t.match(/<awbo[^>]*><!\[CDATA\[([\s\S]*)\]\]><\/awbo>/);
     if (mm) { try { data = JSON.parse(mm[1].replace(/\]\]\]\]><!\[CDATA\[>/g, ']]>')); } catch (e) {} }
   }
+  // the page margins exactly as Word has them (the last section of the document)
+  let pageMargins = null;
+  try {
+    const dx = await zip.file('word/document.xml').async('string');
+    const all = [...dx.matchAll(/<w:pgMar\b([^>]*)\/?>/g)], pm = all.length ? all[all.length - 1][1] : '';
+    const val = k => { const m = pm.match(new RegExp('w:' + k + '="(-?\\d+)"')); return m ? Math.abs(+m[1]) / 56.6929 : null; };
+    const r1 = x => Math.round(x * 2) / 2;           // to 0.5 mm
+    const t = val('top'), b = val('bottom'), l = val('left'), r = val('right');
+    if ([t, b, l, r].every(x => x !== null)) pageMargins = { t: r1(t), b: r1(b), l: r1(l + (val('gutter') || 0)), r: r1(r) };
+  } catch (e) {}
   const cf = zip.file('word/comments.xml');
-  if (!cf) return { html: (await mammoth.convertToHtml({ arrayBuffer: buf }, { styleMap: ['u => u'] })).value, comments: [], data };
+  if (!cf) return { html: (await mammoth.convertToHtml({ arrayBuffer: buf }, { styleMap: ['u => u'] })).value, comments: [], data, pageMargins };
   const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const cdoc = new DOMParser().parseFromString(await cf.async('string'), 'application/xml');
   const comments = [...cdoc.getElementsByTagNameNS(W, 'comment')].map(c => {
@@ -2364,7 +2376,7 @@ async function readDocxWithComments(buf) {
   zip.file('word/document.xml', xml);
   const res = await mammoth.convertToHtml({ arrayBuffer: await zip.generateAsync({ type: 'arraybuffer' }) }, { styleMap: ['u => u'] });
   if (data) attachAwboData(comments, data);
-  return { html: res.value, comments, data };
+  return { html: res.value, comments, data, pageMargins };
 }
 // give each comment exported by AWBO its full data back (source file, highlight position, note colour)
 function attachAwboData(comments, data) {
@@ -2663,7 +2675,7 @@ async function buildDocx(opts) {
       }
     },
     numbering: { config: [{ reference: 'num', levels: [0, 1, 2, 3, 4, 5].map(l => ({ level: l, format: D.LevelFormat.DECIMAL, text: `%${l + 1}.`, alignment: D.AlignmentType.START, style: { paragraph: { indent: { left: 720 * (l + 1), hanging: 360 } } } })) }] },
-    sections: [{ properties: { page: { margin: (() => { const m = mg(), tw = x => Math.round(x * 56.6929); return { top: tw(m.t), bottom: tw(m.b), left: tw(m.l), right: tw(m.r) }; })() } }, children }]
+    sections: [{ properties: { page: { margin: (() => { const m = mg(), tw = x => Math.round(x * 56.6929); return { top: tw(m.t), bottom: tw(m.b), left: tw(m.l), right: tw(m.r), header: Math.min(708, Math.round(tw(m.t) / 2)), footer: Math.min(708, Math.round(tw(m.b) / 2)), gutter: 0 }; })() } }, children }]
   });
   const blob = await D.Packer.toBlob(doc);
   return opts.clean ? blob : addAwboPart(blob, awboData);   // a clean copy carries no hidden AWBO data
@@ -3655,19 +3667,24 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
- { d: '2026-12-01', en: ['Tables: a tall row is split between A4 pages (the text of each cell continues on the next page); a table wider than the page is fitted to its width',
+ { d: '2026-12-01', en: ['Page margins: opening a Word file now takes its margins exactly as Word has them (also when they were changed in Word after saving from AWBO); the saved Word file keeps the margins chosen on the site',
+   'Tables: a tall row is split between A4 pages (the text of each cell continues on the next page); a table wider than the page is fitted to its width',
    'Long paragraphs and list items are split between A4 pages line by line, as in Word, instead of jumping to the next page whole and leaving empty space',
    'Change PDF button in the link panel: point a citation to another PDF (for example, if the wrong PDF was chosen); links moved by mistake can be moved back all at once'],
-   ru: ['Таблицы: высокая строка делится между листами A4 (текст каждой ячейки продолжается на следующем листе); таблица шире листа ужимается по его ширине',
+   ru: ['Поля страницы: при открытии Word-файла поля берутся ровно такими, как в Word (и если их поменяли в Word после сохранения из AWBO); в сохранённом Word-файле — те поля, что выбраны на сайте',
+   'Таблицы: высокая строка делится между листами A4 (текст каждой ячейки продолжается на следующем листе); таблица шире листа ужимается по его ширине',
    'Длинные абзацы и пункты списков делятся между листами A4 по строкам, как в Word, а не переносятся целиком, оставляя пустоту',
    'Кнопка «Сменить PDF» в панели ссылки: цитату можно перенести на другой PDF (например, если выбрали не тот файл); ссылки, перенесённые по ошибке, возвращаются все сразу'],
-   uk: ['Таблиці: високий рядок ділиться між аркушами A4 (текст кожної клітинки продовжується на наступному аркуші); таблиця, ширша за аркуш, стискається до його ширини',
+   uk: ['Поля сторінки: під час відкриття Word-файлу поля беруться точно такими, як у Word (і якщо їх змінили у Word після збереження з AWBO); у збереженому Word-файлі — ті поля, що вибрані на сайті',
+   'Таблиці: високий рядок ділиться між аркушами A4 (текст кожної клітинки продовжується на наступному аркуші); таблиця, ширша за аркуш, стискається до його ширини',
    'Довгі абзаци й пункти списків діляться між аркушами A4 по рядках, як у Word, а не переносяться цілком, залишаючи порожнечу',
    'Кнопка «Змінити PDF» у панелі посилання: цитату можна перенести на інший PDF (наприклад, якщо вибрали не той файл); посилання, перенесені помилково, повертаються всі одразу'],
-   lt: ['Lentelės: aukšta eilutė dalijama tarp A4 lapų (kiekvieno langelio tekstas tęsiasi kitame lape); už lapą platesnė lentelė suspaudžiama iki jo pločio',
+   lt: ['Puslapio paraštės: atidarant Word failą paraštės imamos tiksliai tokios, kaip Word (ir jei jos pakeistos Word po išsaugojimo iš AWBO); išsaugotame Word faile — svetainėje pasirinktos paraštės',
+   'Lentelės: aukšta eilutė dalijama tarp A4 lapų (kiekvieno langelio tekstas tęsiasi kitame lape); už lapą platesnė lentelė suspaudžiama iki jo pločio',
    'Ilgos pastraipos ir sąrašų punktai dalijami tarp A4 lapų pagal eilutes, kaip Word, o ne perkeliami visi, paliekant tuščią vietą',
    'Mygtukas „Keisti PDF“ nuorodos skydelyje: citatą galima perkelti į kitą PDF (pvz., jei pasirinktas ne tas failas); per klaidą perkeltos nuorodos grąžinamos visos iš karto'],
-   fi: ['Taulukot: korkea rivi jaetaan A4-sivuille (jokaisen solun teksti jatkuu seuraavalla sivulla); sivua leveämpi taulukko sovitetaan sen leveyteen',
+   fi: ['Sivun marginaalit: Word-tiedostoa avattaessa marginaalit otetaan täsmälleen Wordin mukaan (myös jos niitä muutettiin Wordissa AWBO:sta tallentamisen jälkeen); tallennetussa Word-tiedostossa ovat sivustolla valitut marginaalit',
+   'Taulukot: korkea rivi jaetaan A4-sivuille (jokaisen solun teksti jatkuu seuraavalla sivulla); sivua leveämpi taulukko sovitetaan sen leveyteen',
    'Pitkät kappaleet ja luettelokohdat jaetaan A4-sivuille riveittäin kuten Wordissa sen sijaan, että ne siirtyisivät kokonaan ja jättäisivät tyhjää tilaa',
    'Vaihda PDF -painike linkkipaneelissa: lainauksen voi siirtää toiseen PDF:ään (esim. jos valittiin väärä tiedosto); vahingossa siirretyt linkit palautetaan kerralla'] },
  { d: '2026-11-30', en: ['In a narrow window on a computer (e.g. next to a translator) the article stays editable; reading mode starts by itself only on phones and tablets', 'Headings grow with the text size when the text gets bigger than them (larger headings keep their size)', 'Long tables are split between A4 pages row by row, with the header row repeated on each page'],
