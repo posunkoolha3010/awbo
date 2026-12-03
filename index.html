@@ -263,7 +263,9 @@ body.area #viewer .pdfpage{cursor:crosshair;touch-action:none;user-select:none}
 #modalBg{position:fixed;inset:0;background:rgba(20,24,22,.35);z-index:70;display:none;align-items:center;justify-content:center}
 #modalBg.show{display:flex}
 #modal{background:#fff;border-radius:12px;padding:20px 22px;width:min(460px,92vw);box-shadow:0 12px 40px rgba(0,0,0,.25)}
-#modal{position:relative}
+#modal{position:relative;display:flex;flex-direction:column;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);box-sizing:border-box}
+#modal h3,#modal .mf,#modal #mInput{flex-shrink:0}
+#modal .mb{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:4px}
 #modalBg.clear{background:transparent;pointer-events:none}
 #modalBg.clear #modal{pointer-events:auto;box-shadow:0 12px 40px rgba(0,0,0,.35)}
 #modal h3{margin:0 0 10px;font-size:16px;cursor:move;user-select:none;touch-action:none}
@@ -3050,7 +3052,7 @@ async function chooseSplit(html, fallback, known, savedParts) {
   if (!opts.length) return null;
   const one = { k: 'one', parts: [{ id: uid('P'), title: fallback, html }] };
   const def = opts[0].k;
-  const list = opts.map(o => `<label><input type="radio" name="split" value="${o.k}" ${o.k === def ? 'checked' : ''}> <span>${esc(o.label)} — <b>${o.parts.length}</b> ${esc(T('parts'))}<br><small style="color:var(--muted)">${esc(o.parts.slice(0, 6).map(p => p.title || '…').join(' · '))}${o.parts.length > 6 ? ' · …' : ''}</small></span></label>`).join('');
+  const list = opts.map(o => `<label><input type="radio" name="split" value="${o.k}" ${o.k === def ? 'checked' : ''}> <span>${esc(o.label)} — <b>${o.parts.length}</b> ${esc(T('parts'))}<br><small style="color:var(--muted)">${esc(o.parts.slice(0, 4).map(p => { const t = p.title || '…'; return t.length > 48 ? t.slice(0, 46) + '…' : t; }).join(' · '))}${o.parts.length > 4 ? ' · …' : ''}</small></span></label>`).join('');
   const r = await modal({ title: 'Split into parts?', body: `<div>${esc(T('How should the document be split? You can split or merge parts later with ✂ and ⤓ in the parts list.'))}</div>${list}<label><input type="radio" name="split" value="one"> <span>${esc(T('Keep as one part (headings stay in the text)'))}</span></label>`, okText: 'Open', cancelText: '' });
   const k = r && r.split || def;
   return k === 'one' ? one.parts : opts.find(o => o.k === k).parts;
@@ -3716,11 +3718,11 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
- { d: '2026-12-03', en: ['Each part remembers where you were: when you come back to it, the page scrolls to the same place and the cursor is where you left it (also after reloading the page)', 'Save as… and Export to PDF: choose any set of parts (for example 2, 3 and 4) instead of only the current part'],
-   ru: ['Каждый раздел помнит, где вы остановились: при возвращении страница открывается на том же месте, и курсор стоит там же (и после перезагрузки страницы)', '«Сохранить как…» и «Экспорт в PDF»: можно выбрать любые разделы (например, 2, 3 и 4), а не только текущий'],
-   uk: ['Кожен розділ пам’ятає, де ви зупинилися: при поверненні сторінка відкривається на тому самому місці, і курсор стоїть там само (і після перезавантаження сторінки)', '«Зберегти як…» та «Експорт у PDF»: можна вибрати будь-які розділи (наприклад, 2, 3 і 4), а не лише поточний'],
-   lt: ['Kiekvienas skyrius prisimena, kur sustojote: grįžus puslapis atsidaro toje pačioje vietoje, o žymeklis ten pat (ir perkrovus puslapį)', '„Išsaugoti kaip…“ ir „Eksportuoti į PDF“: galima pasirinkti bet kuriuos skyrius (pvz., 2, 3 ir 4), ne tik dabartinį'],
-   fi: ['Jokainen osa muistaa, mihin jäit: kun palaat siihen, sivu avautuu samasta kohdasta ja kohdistin on samassa paikassa (myös sivun uudelleenlatauksen jälkeen)', 'Tallenna nimellä… ja Vie PDF: voit valita mitkä tahansa osat (esim. 2, 3 ja 4) pelkän nykyisen osan sijaan'] },
+ { d: '2026-12-03', en: ['Long dialogs (like “How should the document be split?”) no longer run off the screen: the text scrolls inside, the buttons always stay visible', 'Each part remembers where you were: when you come back to it, the page scrolls to the same place and the cursor is where you left it (also after reloading the page)', 'Save as… and Export to PDF: choose any set of parts (for example 2, 3 and 4) instead of only the current part'],
+   ru: ['Длинные окна (например, «Как разделить документ?») больше не уходят за край экрана: текст прокручивается внутри, кнопки всегда видны', 'Каждый раздел помнит, где вы остановились: при возвращении страница открывается на том же месте, и курсор стоит там же (и после перезагрузки страницы)', '«Сохранить как…» и «Экспорт в PDF»: можно выбрать любые разделы (например, 2, 3 и 4), а не только текущий'],
+   uk: ['Довгі вікна (наприклад, «Як розділити документ?») більше не виходять за край екрана: текст прокручується всередині, кнопки завжди видно', 'Кожен розділ пам’ятає, де ви зупинилися: при поверненні сторінка відкривається на тому самому місці, і курсор стоїть там само (і після перезавантаження сторінки)', '«Зберегти як…» та «Експорт у PDF»: можна вибрати будь-які розділи (наприклад, 2, 3 і 4), а не лише поточний'],
+   lt: ['Ilgi langai (pvz., „Kaip padalyti dokumentą?“) nebeišlenda už ekrano: tekstas slenka viduje, mygtukai visada matomi', 'Kiekvienas skyrius prisimena, kur sustojote: grįžus puslapis atsidaro toje pačioje vietoje, o žymeklis ten pat (ir perkrovus puslapį)', '„Išsaugoti kaip…“ ir „Eksportuoti į PDF“: galima pasirinkti bet kuriuos skyrius (pvz., 2, 3 ir 4), ne tik dabartinį'],
+   fi: ['Pitkät ikkunat (esim. ”Miten asiakirja jaetaan?”) eivät enää valu näytön ulkopuolelle: teksti vierii sisällä, painikkeet näkyvät aina', 'Jokainen osa muistaa, mihin jäit: kun palaat siihen, sivu avautuu samasta kohdasta ja kohdistin on samassa paikassa (myös sivun uudelleenlatauksen jälkeen)', 'Tallenna nimellä… ja Vie PDF: voit valita mitkä tahansa osat (esim. 2, 3 ja 4) pelkän nykyisen osan sijaan'] },
  { d: '2026-12-01', en: ['Page margins: opening a Word file now takes its margins exactly as Word has them (also when they were changed in Word after saving from AWBO); the saved Word file keeps the margins chosen on the site',
    'Tables: a tall row is split between A4 pages (the text of each cell continues on the next page); a table wider than the page is fitted to its width',
    'Long paragraphs and list items are split between A4 pages line by line, as in Word, instead of jumping to the next page whole and leaving empty space',
