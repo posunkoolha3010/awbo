@@ -1332,7 +1332,15 @@ function editorRange() {
   if (!sel.toString().trim()) return null;
   return r;
 }
-editor.addEventListener('mouseup', () => setTimeout(onEditorSelection, 0));
+// the mouse button may be released outside the text (e.g. selecting from bottom to top and overshooting
+// to the left of the line or above the page), so the selection is checked wherever the drag ends
+let mouseDownIn = null;
+document.addEventListener('mousedown', e => { mouseDownIn = e.target.closest && e.target.closest('#edScroll') ? 'ed' : viewer.contains(e.target) ? 'pdf' : null; }, true);
+document.addEventListener('mouseup', e => {
+  const from = mouseDownIn; mouseDownIn = null;
+  if (from === 'ed') setTimeout(onEditorSelection, 0);
+  else if (from === 'pdf' && !viewer.contains(e.target)) setTimeout(() => { const s = getSelection(); if (s.rangeCount && !s.isCollapsed) onPdfMouseUp(e); }, 0);
+});
 editor.addEventListener('keyup', e => { if (e.shiftKey) setTimeout(onEditorSelection, 0); });
 
 function onEditorSelection() {
@@ -3745,6 +3753,11 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
+ { d: '2026-12-07', en: ['Selecting from bottom to top now also shows the menu (cite, note…), even if the mouse is released outside the text — e.g. to the left of the line'],
+   ru: ['Выделение снизу вверх теперь тоже показывает меню (цитата, заметка…), даже если отпустить мышь за пределами текста — например, левее строки'],
+   uk: ['Виділення знизу вгору тепер теж показує меню (цитата, нотатка…), навіть якщо відпустити мишу за межами тексту — наприклад, лівіше рядка'],
+   lt: ['Žymint iš apačios į viršų dabar taip pat rodomas meniu (citata, pastaba…), net jei pelė atleidžiama už teksto ribų – pvz., kairiau eilutės'],
+   fi: ['Valinta alhaalta ylös näyttää nyt myös valikon (lainaus, muistiinpano…), vaikka hiiri vapautettaisiin tekstin ulkopuolella – esim. rivin vasemmalla puolella'] },
  { d: '2026-12-04', en: ['In Word, notes are now signed “Note by <your name>”, citations just with your name — easy to tell apart', 'Your name: the new person button next to the language. Notes and citations in the saved Word file are now signed with your name instead of “AWBO”/“Note”; each note shows who wrote it'],
    ru: ['В Word заметки теперь подписаны «Note by <ваше имя>», а цитаты — просто вашим именем, так их легко различить', 'Ваше имя: новая кнопка с человечком рядом с языком. Заметки и цитаты в сохранённом Word-файле теперь подписаны вашим именем, а не «AWBO»/«Note»; у каждой заметки видно, кто её написал'],
    uk: ['У Word нотатки тепер підписані «Note by <ваше ім’я>», а цитати — просто вашим ім’ям, тож їх легко розрізнити', 'Ваше ім’я: нова кнопка з чоловічком біля мови. Нотатки й цитати у збереженому Word-файлі тепер підписані вашим ім’ям, а не «AWBO»/«Note»; у кожної нотатки видно, хто її написав'],
