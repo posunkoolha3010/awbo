@@ -2414,7 +2414,7 @@ async function readDocxWithComments(buf) {
       if (t.startsWith(AWBO_TAG)) { try { meta = JSON.parse(t.slice(AWBO_TAG.length)); } catch (e) {} }
       else paras.push(t);
     }
-    return { id: c.getAttributeNS(W, 'id') || c.getAttribute('w:id'), author: c.getAttributeNS(W, 'author') || c.getAttribute('w:author') || '', text: paras.join('\n').trim(), meta };
+    return { id: c.getAttributeNS(W, 'id') || c.getAttribute('w:id'), author: c.getAttributeNS(W, 'author') || c.getAttribute('w:author') || '', date: Date.parse(c.getAttributeNS(W, 'date') || c.getAttribute('w:date') || '') || 0, text: paras.join('\n').trim(), meta };
   });
   let xml = await zip.file('word/document.xml').async('string');
   const run = t => `<w:r><w:t xml:space="preserve">${t}</w:t></w:r>`;
@@ -2489,7 +2489,7 @@ function restoreComments(parts, comments) {
         if (s) {
           const lid = uid('L'); wrapRange(range, lid, '', 'cite');
           const more = (m && m.m || []).map(x => { const s2 = sourceFor(x.s); return s2 ? { sourceId: s2.id, page: +x.p || 1, quote: x.q || '', rects: x.r || [] } : null; }).filter(Boolean);
-          state.links.push({ id: lid, sourceId: s.id, page: +page || 1, quote: quote || '', rects, created: Date.now(), ...(more.length ? { more } : {}) }); got.links++; continue;
+          state.links.push({ id: lid, sourceId: s.id, page: +page || 1, quote: quote || '', rects, created: c.date || Date.now(), ...(more.length ? { more } : {}) }); got.links++; continue;
         }
       }
       // everything else becomes a personal note (comments from Word, from colleagues, or AWBO notes)
@@ -2498,7 +2498,7 @@ function restoreComments(parts, comments) {
       if (range) wrapRange(range, nid, '', 'note');
       else if (anchor) { const pin = document.createElement('span'); pin.className = 'note-pin'; pin.dataset.note = nid; pin.contentEditable = 'false'; anchor.before(pin); }
       else continue;
-      state.notes.push({ id: nid, text, color: (m && m.c) || NOTE_COLORS[0], created: Date.now(), dx: 0, dy: 0, ...(au ? { author: au } : {}) }); got.notes++;
+      state.notes.push({ id: nid, text, color: (m && m.c) || NOTE_COLORS[0], created: c.date || Date.now(), dx: 0, dy: 0, ...(au ? { author: au } : {}) }); got.notes++;
     }
     box.querySelectorAll('span[data-tok]').forEach(x => x.remove());
     p.html = box.innerHTML;
@@ -2567,8 +2567,8 @@ async function buildDocx(opts) {
   (opts.parts ? state.parts.filter(p => opts.parts.includes(p.id)) : state.parts).forEach((p, i) => {
     if (i > 0 && opts.newPage) root.insertAdjacentHTML('beforeend', '<hr data-pagebreak="1">');
     const heading = !!(opts.titles && p.title);
-    awboData.parts.push({ title: p.title || '', h: heading });
-    if (heading) { const h = document.createElement('h2'); h.textContent = p.title; root.appendChild(h); }
+    awboData.parts.push({ title: p.title || '', h: heading, lv: partLevel(p) });
+    if (heading) { const h = document.createElement('h' + partLevel(p)); h.textContent = p.title; root.appendChild(h); }
     root.insertAdjacentHTML('beforeend', p.html);
   });
   if (!opts.parts) {
@@ -2750,7 +2750,7 @@ function applyProject(d, opts = {}) {
   state.margins = d.margins && typeof d.margins.t === 'number' ? d.margins : null; applyMargins();
   state.cloudPdfs = !!d.cloudPdfs; state.zoom = d.zoom || 1; state.insertCite = !!d.insertCite; $('#optCite').checked = state.insertCite;
   state.activeLink = null;
-  state.parts = (d.parts && d.parts.length ? d.parts : [{ id: uid('P'), title: '', html: d.html || '<p><br></p>' }]).map(p => ({ id: p.id || uid('P'), title: p.title || '', html: p.html || '<p><br></p>', ...(p.view ? { view: p.view } : {}) }));
+  state.parts = (d.parts && d.parts.length ? d.parts : [{ id: uid('P'), title: '', html: d.html || '<p><br></p>' }]).map(p => ({ id: p.id || uid('P'), title: p.title || '', html: p.html || '<p><br></p>', ...(p.lv ? { lv: p.lv } : {}), ...(p.view ? { view: p.view } : {}) }));
   const want = opts.keepPart && partById(opts.keepPart) ? opts.keepPart : (partById(d.currentPart) ? d.currentPart : state.parts[0].id);
   openPart(want, { noStore: true, silent: true, keepScroll: !!opts.keepPart });
   state.activeSource = srcById(d.activeSource) ? d.activeSource : (state.sources[0] ? state.sources[0].id : null);
@@ -2954,7 +2954,7 @@ function splitPartHere() {
   editor.querySelectorAll('[data-pb]').forEach(x => { x.removeAttribute('data-pb'); x.style.removeProperty('margin-top'); });
   rest.querySelectorAll('[data-pb]').forEach(x => { x.removeAttribute('data-pb'); x.style.removeProperty('margin-top'); });
   storeCurrentPart();
-  const np = addPart(cur, title, rest.innerHTML.trim() || '<p><br></p>');
+  const np = addPart(cur, title, rest.innerHTML.trim() || '<p><br></p>'); if (isHead) np.lv = lvl(blk);
   renderParts(); openPart(np.id); scheduleSave();
   toast(title ? `New part “${title}”` : 'Part split');
 }
@@ -2964,7 +2964,7 @@ async function mergeWithNext(id) {
   if (!a || !b) return;
   const ok = await modal({ title: 'Merge parts?', body: `“${esc(b.title || T('Untitled part'))}” ${esc(T('will be added to the end of'))} “${esc(a.title || T('Untitled part'))}”. ${esc(T('Its title stays in the text as a heading.'))}`, okText: 'Merge' });
   if (!ok) return;
-  a.html = (a.html || '') + (b.title ? `<h2>${esc(b.title)}</h2>` : '') + (b.html || '');
+  a.html = (a.html || '') + (b.title ? `<h${partLevel(b)}>${esc(b.title)}</h${partLevel(b)}>` : '') + (b.html || '');
   state.parts.splice(i + 1, 1);
   if (state.currentPart === a.id || state.currentPart === b.id) { state.currentPart = null; openPart(a.id); }
   renderParts(); scheduleSave(); toast('Parts merged');
@@ -3011,12 +3011,12 @@ function splitByKnownParts(html, known) {
   const box = document.createElement('div'); box.innerHTML = html;
   const norm = t => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
   const out = []; let k = 0, cur = null;
-  const startPart = p => { cur = { id: uid('P'), title: p.title || '', html: '' }; out.push(cur); };
+  const startPart = (p, tagLv) => { const lv = +p.lv || titleLevel(p.title) || tagLv || 0; cur = { id: uid('P'), title: p.title || '', ...(lv ? { lv } : {}), html: '' }; out.push(cur); };
   if (known.length && !known[0].h) { startPart(known[0]); k = 1; }
   for (const ch of [...box.childNodes]) {
-    if (ch.nodeType === 1 && /^H[12]$/.test(ch.tagName)) {
+    if (ch.nodeType === 1 && /^H[1-6]$/.test(ch.tagName)) {
       let j = k; while (j < known.length && !known[j].h) j++;
-      if (j < known.length && norm(ch.textContent) === norm(known[j].title)) { startPart(known[j]); k = j + 1; continue; }
+      if (j < known.length && norm(ch.textContent) === norm(known[j].title)) { startPart(known[j], lvl(ch)); k = j + 1; continue; }
     }
     if (!cur) startPart({ title: '' });
     cur.html += ch.nodeType === 1 ? ch.outerHTML : esc(ch.nodeValue);
@@ -3041,7 +3041,7 @@ function splitBy(html, fallbackTitle, test) {
   const box = document.createElement('div'); box.innerHTML = html;
   const out = []; let cur = null;
   for (const ch of [...box.childNodes]) {
-    if (ch.nodeType === 1 && /^H[1-6]$/.test(ch.tagName) && ch.textContent.trim() && test(ch)) { cur = { id: uid('P'), title: ch.textContent.trim(), html: '' }; out.push(cur); continue; }
+    if (ch.nodeType === 1 && /^H[1-6]$/.test(ch.tagName) && ch.textContent.trim() && test(ch)) { cur = { id: uid('P'), title: ch.textContent.trim(), lv: lvl(ch), html: '' }; out.push(cur); continue; }
     if (!cur) { if (ch.nodeType === 3 && !ch.nodeValue.trim()) continue; cur = { id: uid('P'), title: fallbackTitle, html: '' }; out.push(cur); }
     cur.html += ch.nodeType === 1 ? ch.outerHTML : esc(ch.nodeValue);
   }
@@ -3049,6 +3049,9 @@ function splitBy(html, fallbackTitle, test) {
   return out.length ? out : [{ id: uid('P'), title: fallbackTitle, html: '<p><br></p>' }];
 }
 const lvl = h => +h.tagName[1];
+// heading level a part title should have in Word: from its numbering ("2." → 1, "2.1." → 2), else as it was
+function titleLevel(t) { const m = String(t || '').match(/^\s*(\d+(?:\.\d+)*)\.?\s/); return m ? Math.min(6, m[1].split('.').length) : 0; }
+function partLevel(p) { return Math.min(6, Math.max(1, +p.lv || titleLevel(p.title) || 2)); }
 // "3. Title" or "3 Title" is a main section; "3.1 Title" is a subsection
 const isMainNumbered = h => /^\s*\d+\.?\s+\S/.test(h.textContent) && !/^\s*\d+\.\d/.test(h.textContent);
 // ask how to split an opened document; returns the parts
@@ -3077,7 +3080,7 @@ function splitIntoParts(html, fallbackTitle) {
   const box = document.createElement('div'); box.innerHTML = html;
   const out = []; let cur = null;
   for (const ch of [...box.childNodes]) {
-    if (ch.nodeType === 1 && (ch.tagName === 'H1' || ch.tagName === 'H2')) { cur = { id: uid('P'), title: ch.textContent.trim(), html: '' }; out.push(cur); continue; }
+    if (ch.nodeType === 1 && (ch.tagName === 'H1' || ch.tagName === 'H2')) { cur = { id: uid('P'), title: ch.textContent.trim(), lv: lvl(ch), html: '' }; out.push(cur); continue; }
     if (!cur) { if (ch.nodeType === 3 && !ch.nodeValue.trim()) continue; cur = { id: uid('P'), title: fallbackTitle, html: '' }; out.push(cur); }
     cur.html += ch.nodeType === 1 ? ch.outerHTML : esc(ch.nodeValue);
   }
@@ -3753,6 +3756,11 @@ $('#helpBtn').onclick = async () => {
 /* ---------------- what's new ---------------- */
 /*CHANGELOG-START*/
 const CHANGELOG = [
+ { d: '2026-12-10', en: ['Saving to Word keeps the heading levels: a part titled “2. …” becomes Heading 1 again, “2.1. …” Heading 2 (before, all part titles became Heading 2 and the Word navigation pane lost its structure). Files already saved this way are repaired when you open and save them again', 'Comments keep their original date when a Word file is opened and saved again'],
+   ru: ['Сохранение в Word сохраняет уровни заголовков: раздел «2. …» снова становится Заголовком 1, «2.1. …» — Заголовком 2 (раньше все названия разделов становились Заголовком 2, и в навигации Word пропадала структура). Уже сохранённые так файлы исправятся, если открыть и сохранить их снова', 'Комментарии сохраняют свою исходную дату при повторном открытии и сохранении Word-файла'],
+   uk: ['Збереження у Word зберігає рівні заголовків: розділ «2. …» знову стає Заголовком 1, «2.1. …» — Заголовком 2 (раніше всі назви розділів ставали Заголовком 2, і в навігації Word зникала структура). Уже збережені так файли виправляться, якщо відкрити й зберегти їх знову', 'Коментарі зберігають свою початкову дату під час повторного відкриття й збереження Word-файлу'],
+   lt: ['Išsaugant į Word išlaikomi antraščių lygiai: dalis „2. …“ vėl tampa 1 antrašte, „2.1. …“ – 2 antrašte (anksčiau visi dalių pavadinimai tapdavo 2 antrašte, ir Word naršymo skydelyje dingdavo struktūra). Taip jau išsaugoti failai pataisomi juos atidarius ir išsaugojus iš naujo', 'Komentarai išlaiko pradinę datą, kai Word failas atidaromas ir išsaugomas iš naujo'],
+   fi: ['Tallennus Wordiin säilyttää otsikkotasot: osa ”2. …” on taas Otsikko 1, ”2.1. …” Otsikko 2 (aiemmin kaikista osien otsikoista tuli Otsikko 2 ja Wordin siirtymisruudusta katosi rakenne). Näin jo tallennetut tiedostot korjautuvat, kun ne avataan ja tallennetaan uudelleen', 'Kommentit säilyttävät alkuperäisen päivämääränsä, kun Word-tiedosto avataan ja tallennetaan uudelleen'] },
  { d: '2026-12-07', en: ['Selecting from bottom to top now also shows the menu (cite, note…), even if the mouse is released outside the text — e.g. to the left of the line'],
    ru: ['Выделение снизу вверх теперь тоже показывает меню (цитата, заметка…), даже если отпустить мышь за пределами текста — например, левее строки'],
    uk: ['Виділення знизу вгору тепер теж показує меню (цитата, нотатка…), навіть якщо відпустити мишу за межами тексту — наприклад, лівіше рядка'],
